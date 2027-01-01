@@ -1195,6 +1195,7 @@ impl Window {
             && !self.tabs[at].lose(id)
         {
             self.tabs.remove(at);
+            self.close_tab_menu(tab);
             let next = next.and_then(|id| self.tab_at(id));
             self.active = next.unwrap_or(0);
         }
