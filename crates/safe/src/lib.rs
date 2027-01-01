@@ -22,7 +22,7 @@ use tty_lang::{t, tf};
 
 pub use guard::{is_readable, session_locked, shield_process};
 pub use lend::{Lent, lend, take_all_back};
-pub use master::{suggest, weakness};
+pub use master::{suggest, too_easy, too_short, weakness};
 pub use parcel::{Counts, Parcel};
 pub use remember::Memory;
 pub use zeroize::Zeroizing;

@@ -196,15 +196,15 @@ impl Twice {
         !self.generated.is_empty() && *self.generated == self.first.text
     }
 
-    /// The password, if it is good and was typed twice the same, or generated and kept somewhere.
-    /// Otherwise the fields say why not.
+    /// The password, if it is long enough and was typed twice the same, or generated and kept
+    /// somewhere. Otherwise the fields say why not. An easy one is only a warning.
     pub fn read(&mut self) -> Option<Zeroizing<String>> {
-        let error = match tty_safe::weakness(&self.first.text) {
+        let error = match tty_safe::too_short(&self.first.text) {
             _ if self.is_generated() && self.missing().is_some() => {
                 self.missing().unwrap_or_default()
             }
             Some("") => t("Enter a password or generate one"),
-            Some(weakness) => weakness,
+            Some(short) => short,
             None if self.is_generated() => return self.good(),
             None if self.again.text.is_empty() => t("Repeat the password"),
             None if self.first.text != self.again.text => t("Passwords do not match"),
@@ -353,7 +353,12 @@ impl Twice {
             let again = input(&self.again, t("Once more"), |t| &mut t.again).key(AGAIN);
             fields = fields.child(labelled(l, t("Once more"), again));
         }
-        fields.children(self.error().map(|error| alert(l, error)))
+        let easy = (!generated && tty_safe::too_short(&self.first.text).is_none())
+            .then(|| tty_safe::too_easy(&self.first.text))
+            .flatten();
+        fields
+            .children(self.error().map(|error| alert(l, error)))
+            .children(easy.map(|words| warning(l, words)))
     }
 }
 
@@ -1134,6 +1139,11 @@ pub fn alert(l: &Look, words: &str) -> El {
     text(words).font(BODY).color(l.prod).wrap().role("alert")
 }
 
+/// Says something may be a poor choice, without stopping it.
+pub fn warning(l: &Look, words: &str) -> El {
+    text(words).font(BODY).color(l.test).wrap().role("status")
+}
+
 pub fn view(s: &Window, l: &'static Look, form: &SafeForm, layer: &mut Vec<El>) {
     let input = |edit: &TextEdit,
                  label: &str,
@@ -1570,14 +1580,26 @@ mod tests {
 
         // One of the user's own takes its place, and has to be repeated.
         new.first = field("password1234").secure();
-        assert!(!new.is_generated() && new.read().is_none());
-        assert!(new.error().is_some());
+        assert!(!new.is_generated());
+        assert!(new.read().is_none());
+        assert_eq!(new.error(), Some(t("Repeat the password")));
+        // Easy to guess is only a warning: it still goes through.
+        new.again = field("password1234").secure();
+        assert_eq!(
+            new.read().as_deref().map(String::as_str),
+            Some("password1234")
+        );
         new.first = field(MASTER).secure();
         assert_eq!(new.error(), None);
         assert!(new.read().is_none());
-        assert_eq!(new.error(), Some(t("Repeat the password")));
+        assert_eq!(new.error(), Some(t("Passwords do not match")));
         new.again = field(MASTER).secure();
         assert_eq!(new.read().as_deref().map(String::as_str), Some(MASTER));
+        // Below eight characters is still refused.
+        new.first = field("xK9#mP2").secure();
+        new.again = field("xK9#mP2").secure();
+        assert!(new.read().is_none());
+        assert_eq!(new.error(), Some(t("Use at least 8 characters")));
     }
 
     #[test]

@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use tty_safe::{Error, Parcel, Place, Safe, suggest, weakness};
+use tty_safe::{Error, Parcel, Place, Safe, suggest, too_easy, too_short, weakness};
 
 const MASTER: &str = "correct horse battery staple 9";
 
@@ -161,6 +161,14 @@ fn easy_master_passwords_are_refused() {
         assert!(weakness(easy).is_some(), "{easy}");
     }
     assert_eq!(weakness(MASTER), None);
+    // Eight characters are enough; seven are not.
+    assert!(weakness("xK9#mP2").is_some());
+    assert_eq!(weakness("xK9#mP2$"), None);
+    // The app warns about an easy password but only refuses a short one.
+    assert!(too_short("xK9#mP2").is_some());
+    assert_eq!(too_short("password1234"), None);
+    assert!(too_easy("password1234").is_some());
+    assert_eq!(too_easy("xK9#mP2$"), None);
     let one = suggest().unwrap();
     assert_eq!(weakness(&one), None);
     assert_eq!(one.len(), 20);
