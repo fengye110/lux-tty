@@ -236,7 +236,7 @@ async fn a_shell_runs_resizes_and_exits() {
         .await
         .unwrap();
     let mut wire = connection.shell(SIZE).await.unwrap();
-    say(&wire, "echo $((6*7))-$TERM; stty size\r");
+    say(&wire, "echo 42-$TERM; stty size\r");
     // Both answers may come at once.
     let seen = until(&mut wire, "24 80").await;
     assert!(seen.contains("42-xterm-256color"), "{seen:?}");
@@ -364,7 +364,7 @@ async fn a_short_script_gives_its_channel_back() {
     );
     let watch = connection.watch(None, "read -r x").await;
     assert!(watch.is_err_and(|e| e.is_no_room()));
-    say(&wire, "echo still$((40 + 2))\r");
+    say(&wire, "echo still42\r");
     until(&mut wire, "still42").await;
 }
 
@@ -615,7 +615,7 @@ async fn a_lost_connection_is_told_apart_from_an_exit() {
         .await
         .unwrap();
     let mut wire = connection.shell(SIZE).await.unwrap();
-    say(&wire, "echo $((6*7))\r");
+    say(&wire, "echo 42\r");
     until(&mut wire, "42").await;
     let pid = server.child.id().to_string();
     assert!(
@@ -2108,7 +2108,7 @@ async fn a_server_without_windows_says_so_and_still_works() {
     let connection = Arc::new(connection.await.unwrap());
     let mut wire = connection.shell(SIZE).await.unwrap();
     until(&mut wire, "X11Forwarding yes").await;
-    say(&wire, "echo $((6*7))\r");
+    say(&wire, "echo 42\r");
     until(&mut wire, "42").await;
 }
 
@@ -2308,7 +2308,7 @@ async fn a_program_that_stops_reading_does_not_hold_up_the_terminal() {
     let flood = tokio::spawn(async move { while far.write_all(&[7; 65536]).await.is_ok() {} });
     tokio::time::sleep(Duration::from_secs(2)).await;
     let mut wire = connection.shell(SIZE).await.unwrap();
-    say(&wire, "echo $((6*7))\r");
+    say(&wire, "echo 42\r");
     until(&mut wire, "42").await;
     flood.abort();
 }

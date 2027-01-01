@@ -2661,7 +2661,8 @@ mod tests {
             }
             marked(&mut run, false);
         }
-        let before = until(&mut run, "ready");
+        // Wait for the last click to come back before remembering what is on the screen.
+        let before = until(&mut run, "^[[<2;3;1m");
         run.physical_key_input_with_modifier(PhysicalInput::Modifiers(shift), None, None, None);
         run.secondary_down(x, y);
         run.secondary_up(x, y);
@@ -2673,8 +2674,9 @@ mod tests {
         // So does the end of the program.
         run.state.panes.get_mut(&id).unwrap().run = crate::state::Run::Ended(String::new());
         // A click beside the menu closes it.
-        run.pointer_down(x, y + 300.0);
-        run.pointer_up(x, y + 300.0);
+        let (away_x, away_y) = (size.0 - 10.0, size.1 - 10.0);
+        run.pointer_down(away_x, away_y);
+        run.pointer_up(away_x, away_y);
         (0..60).for_each(|_| _ = run.frame(0.016));
         assert!(run.state.menu.is_none());
         run.secondary_down(x, y);

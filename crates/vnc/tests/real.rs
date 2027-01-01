@@ -49,6 +49,13 @@ async fn server(number: u16, more: &[&str]) -> Option<Server> {
     panic!("the server did not start");
 }
 
+/// Whether a program in `PATH` is installed.
+fn installed(program: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|paths| {
+        std::env::split_paths(&paths).any(|folder| folder.join(program).is_file())
+    })
+}
+
 #[derive(Default)]
 struct Seen {
     size: [u32; 2],
@@ -92,6 +99,12 @@ async fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn shows_a_real_desktop_and_types_into_it() {
+    for program in ["xsetroot", "xrandr", "xterm"] {
+        if !installed(program) {
+            eprintln!("skipped: {} is not installed", program);
+            return;
+        }
+    }
     let Some(server) = server(71, &["-SecurityTypes", "None"]).await else {
         return;
     };

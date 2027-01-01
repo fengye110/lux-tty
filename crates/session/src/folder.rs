@@ -210,7 +210,15 @@ mod tests {
         assert_eq!(in_front("7 (a) b (c)) S 1 7 7 34816 9 4194304 1"), Some(9));
         // Without a terminal.
         assert_eq!(in_front("7 (sh) S 1 7 7 0 -1 4194304 1"), None);
-        assert_eq!(folder_of(std::process::id()), std::env::current_dir().ok());
+        // In a terminal, the front of the tests is the program that started them, such
+        // as cargo, whose folder is not necessarily the one the tests run in.
+        let me = std::process::id();
+        let stat = std::fs::read(format!("/proc/{me}/stat")).unwrap();
+        let stat = String::from_utf8_lossy(&stat);
+        let expected = in_front(&stat)
+            .and_then(|front| std::fs::read_link(format!("/proc/{front}/cwd")).ok())
+            .unwrap_or_else(|| std::env::current_dir().unwrap());
+        assert_eq!(folder_of(me), Some(expected));
     }
 
     #[test]
