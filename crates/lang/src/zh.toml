@@ -1223,7 +1223,7 @@
 
 # safe/src/master.rs
 "Too easy to guess. Use a longer or less common password" = "太容易猜到。请使用更长或更不常见的密码"
-"Use at least 12 characters" = "请至少使用 12 个字符"
+"Use at least 8 characters" = "请至少使用 8 个字符"
 
 # session/src/admin.rs
 "{name} can't be opened as administrator here" = "此处无法以管理员身份打开 {name}"
