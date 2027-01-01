@@ -1041,6 +1041,9 @@
 "Restart failed. {e}" = "重新启动失败。{e}"
 "Restart now" = "立即重新启动"
 "Restart to update" = "重新启动以更新"
+"This is {NAME} {VERSION} ({COMMIT}), built at {TIME} Beijing time." = "当前版本为 {NAME} {VERSION}（{COMMIT}），编译于 {TIME}（北京时间）。"
+"This is {NAME} {VERSION} ({COMMIT})." = "当前版本为 {NAME} {VERSION}（{COMMIT}）。"
+"This is {NAME} {VERSION}, built at {TIME} Beijing time." = "当前版本为 {NAME} {VERSION}，编译于 {TIME}（北京时间）。"
 "This is {NAME} {VERSION}." = "当前版本为 {NAME} {VERSION}。"
 "Update" = "更新"
 "Update to {version}" = "更新到 {version}"
@@ -1464,6 +1467,7 @@
 # app/src/settings.rs
 "Stop waiting after this long without protocol progress" = "超过此时长没有协议进展就停止等待"
 "Transfer idle timeout" = "传输空闲超时"
+"Version" = "版本"
 "ZMODEM/XMODEM/YMODEM file transfer" = "ZMODEM/XMODEM/YMODEM 文件传输"
 
 # app/src/state.rs

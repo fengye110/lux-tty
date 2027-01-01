@@ -17,6 +17,10 @@ use crate::look::{BODY, Look, SMALL};
 use crate::state::{Link, Window};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The commit this build came from, when `build.rs` could ask git.
+const COMMIT: Option<&str> = option_env!("LUX_GIT_COMMIT");
+/// When this build was made, in Beijing time, as `build.rs` wrote it.
+const BUILT: Option<&str> = option_env!("LUX_BUILD_TIME");
 const REPOSITORY: &str = "Vib0/lux-tty";
 /// The public half of the owner's key. `SECURITY.md` says who has the other one.
 const OWNER: [u8; 32] = [
@@ -348,7 +352,28 @@ pub fn setting(s: &Window, l: &Look) -> Option<El> {
 }
 
 pub fn about() -> String {
-    tf!("This is {NAME} {VERSION}.", NAME, VERSION)
+    match (COMMIT, BUILT) {
+        (Some(commit), Some(built)) => tf!(
+            "This is {NAME} {VERSION} ({COMMIT}), built at {TIME} Beijing time.",
+            NAME,
+            VERSION,
+            COMMIT = commit,
+            TIME = built
+        ),
+        (None, Some(built)) => tf!(
+            "This is {NAME} {VERSION}, built at {TIME} Beijing time.",
+            NAME,
+            VERSION,
+            TIME = built
+        ),
+        (Some(commit), None) => tf!(
+            "This is {NAME} {VERSION} ({COMMIT}).",
+            NAME,
+            VERSION,
+            COMMIT = commit
+        ),
+        (None, None) => tf!("This is {NAME} {VERSION}.", NAME, VERSION),
+    }
 }
 
 pub fn view(s: &Window, l: &'static Look, layer: &mut Vec<El>) {
