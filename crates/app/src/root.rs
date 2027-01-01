@@ -441,7 +441,7 @@ mod tests {
         let (wire, number) = threads.block_on(connection.terminal(None, size)).unwrap();
         let pane = s.panes.get_mut(&id).unwrap();
         pane.size = Some(size);
-        pane.place = Place::new(&pane.source, connection, number, &mark(id));
+        pane.place = Place::new(&pane.source, connection, number, &mark(id, 0));
         pane.connection = Some(connection.clone());
         s.attach(id, wire);
         s.bring_files(id);
@@ -1072,6 +1072,170 @@ mod tests {
     }
 
     #[test]
+    fn a_save_in_another_program_goes_to_the_server() {
+        let Some(mut desk) = desk("1") else { return };
+        let (id, at) = (desk.id, desk.dir.path().to_owned());
+        desk.run.state.paths = Some(tty_core::Paths::in_dir(&at.join("lux")));
+        // Writes down what it is to open.
+        let program = at.join("my editor");
+        let script = format!("#!/bin/sh\nprintf %s \"$1\" > {}/asked\n", at.display());
+        fs::write(&program, script).unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        desk.run.state.settings.external_editor = program.display().to_string();
+        let password = desk.password.clone();
+        desk.has(&password);
+        desk.sudo();
+        desk.until("root's files", |s, id| root(s, id) == Some(true));
+
+        // A name that a shell would take apart.
+        let there = at.join("-a $(id) b.conf");
+        fs::write(&there, "old\r\n").unwrap();
+        fs::set_permissions(&there, fs::Permissions::from_mode(0o600)).unwrap();
+        let path = RemotePath::absolute(there.to_str().unwrap()).unwrap();
+        let files = desk.run.state.panes[&id].files.as_ref().unwrap();
+        let files = files.root_files().unwrap();
+        let open = |desk: &Desk, path: &RemotePath, files: &Arc<tty_ssh::Files>| {
+            let (path, files) = (path.clone(), files.clone());
+            let app = desk.run.state.link.app.clone();
+            app.update(move |s, tx| s.open_file(id, files, path, true, tx));
+        };
+        let editors = |s: &Window| {
+            let all = s.panes.iter().filter(|(_, p)| p.editor.is_some());
+            all.map(|(id, _)| *id).collect::<Vec<_>>()
+        };
+        let asked =
+            |_: &Window, _| fs::read_to_string(at.join("asked")).is_ok_and(|a| !a.is_empty());
+        open(&desk, &path, &files);
+        desk.until("the program", asked);
+        let copy = PathBuf::from(fs::read_to_string(at.join("asked")).unwrap());
+        assert_eq!(copy.file_name(), there.file_name());
+        assert_eq!(fs::read(&copy).unwrap(), b"old\r\n");
+        assert_eq!(desk.run.state.focused(), Some(id), "the terminal stays");
+        let editor = editors(&desk.run.state)[0];
+
+        // Autosaves stay here until someone asks for the upload, and are told about once.
+        let card = |desk: &Desk| {
+            let link = desk.run.state.look();
+            crate::outside::card(&desk.run.state, link).is_some()
+        };
+        assert!(!card(&desk));
+        fs::write(&copy, "ne").unwrap();
+        // Closing it right away would lose that.
+        assert!(desk.run.state.panes[&editor].is_unsaved());
+        desk.wait(1500);
+        assert!(card(&desk) && desk.run.state.dialog.is_none());
+        desk.run.update(|s, _| s.dismiss_outside(editor));
+        fs::write(&copy, "new").unwrap();
+        desk.wait(1500);
+        assert!(!card(&desk));
+        assert!(desk.run.state.panes[&editor].is_unsaved());
+        assert_eq!(fs::read(&there).unwrap(), b"old\r\n");
+        desk.run.update(|s, tx| s.close_pane(editor, tx));
+        assert!(desk.run.state.dialog.is_some(), "it asks first");
+        desk.run.update(|s, tx| s.close_dialog(tx));
+        assert_eq!(editors(&desk.run.state), [editor]);
+
+        // What was saved right before the upload goes with it.
+        fs::write(&copy, "new\r\n").unwrap();
+        desk.run.update(|s, _| s.save_file(editor, None));
+        desk.until("the upload", |_, _| {
+            fs::read(&there).is_ok_and(|now| now == b"new\r\n")
+        });
+        desk.until("a saved file", |s, _| !s.panes[&editor].is_unsaved());
+        assert_eq!(
+            fs::metadata(&there).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+
+        // A second time it is the same copy.
+        fs::remove_file(at.join("asked")).unwrap();
+        open(&desk, &path, &files);
+        desk.until("the program again", asked);
+        assert_eq!(
+            fs::read_to_string(at.join("asked")).unwrap(),
+            copy.to_str().unwrap()
+        );
+        assert_eq!(editors(&desk.run.state), [editor]);
+
+        // After an upload the next change is told about again, but not over the file's own tab.
+        desk.run.update(|s, tx| s.focus_pane(id, tx));
+        fs::write(&copy, "newer").unwrap();
+        desk.until("the card", |s, _| {
+            crate::outside::card(s, s.look()).is_some()
+        });
+        desk.run.update(|s, _| s.save_file(editor, None));
+        desk.until("a saved file", |s, _| !s.panes[&editor].is_unsaved());
+        assert!(!card(&desk));
+
+        // The rest is with an upload on every save.
+        desk.run.state.settings.expert = true;
+        desk.run.state.settings.auto_upload = true;
+        // Someone else changes it. Saves ask once, and nothing is lost until the answer.
+        desk.wait(500);
+        fs::write(&there, "somebody else's\n").unwrap();
+        for text in ["mine\n", "mine again\n"] {
+            fs::write(&copy, text).unwrap();
+            desk.wait(2000);
+            assert_eq!(fs::read(&there).unwrap(), b"somebody else's\n");
+        }
+        assert!(desk.run.state.dialog.is_some() && desk.run.state.later.is_empty());
+        assert!(desk.run.state.panes[&editor].is_unsaved());
+        desk.run.update(|s, tx| s.answer_sure(tx));
+        desk.until("the upload over it", |_, _| {
+            fs::read(&there).is_ok_and(|now| now == b"mine again\n")
+        });
+        desk.until("a saved file", |s, _| !s.panes[&editor].is_unsaved());
+
+        // What is no text is not uploaded, and counts as not saved.
+        fs::write(&copy, [0xff, 0xfe, 0]).unwrap();
+        desk.until("the refusal", |s, _| s.dialog.is_some());
+        assert!(desk.run.state.panes[&editor].is_unsaved());
+        assert_eq!(fs::read(&there).unwrap(), b"mine again\n");
+        desk.run.update(|s, tx| s.close_dialog(tx));
+        fs::write(&copy, "text\n").unwrap();
+        desk.until("the last upload", |s, _| {
+            let same = fs::read(&there).is_ok_and(|now| now == b"text\n");
+            same && !s.panes[&editor].is_unsaved()
+        });
+
+        desk.run.update(|s, tx| s.close_pane(editor, tx));
+        desk.wait(100);
+        assert!(editors(&desk.run.state).is_empty());
+        assert_eq!(fs::read_dir(at.join("lux/edits")).unwrap().count(), 0);
+
+        // A file of this computer needs no copy.
+        fs::remove_file(at.join("asked")).unwrap();
+        open(&desk, &path, &Arc::new(tty_ssh::Files::local()));
+        desk.until("the local file", asked);
+        assert_eq!(
+            fs::read_to_string(at.join("asked")).unwrap(),
+            there.to_str().unwrap()
+        );
+        assert!(editors(&desk.run.state).is_empty());
+
+        // Without the program it opens here.
+        desk.run.state.settings.external_editor = at.join("gone").display().to_string();
+        open(&desk, &path, &files);
+        desk.until("the editor", |s, _| {
+            s.focused_pane().is_some_and(|p| {
+                let editor = p.editor.as_ref();
+                editor.is_some_and(|e| e.outside.is_none())
+            })
+        });
+        assert_eq!(fs::read_dir(at.join("lux/edits")).unwrap().count(), 0);
+
+        // Asked for there after all, a saved file moves over.
+        fs::remove_file(at.join("asked")).unwrap();
+        desk.run.state.settings.external_editor = program.display().to_string();
+        open(&desk, &path, &files);
+        desk.until("the program once more", asked);
+        let all = editors(&desk.run.state);
+        assert_eq!(all.len(), 1);
+        let editor = desk.run.state.panes[&all[0]].editor.as_ref().unwrap();
+        assert!(editor.outside.is_some());
+    }
+
+    #[test]
     fn root_ends_behind_a_tab_with_an_open_file() {
         let Some(mut desk) = desk("1") else { return };
         let password = desk.password.clone();
@@ -1164,6 +1328,75 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The name of a folder is the server's word, or that of anyone who may make one there.
+    #[test]
+    fn a_copy_of_a_tab_begins_in_its_folder_and_runs_nothing() {
+        let kind = std::env::var("TTY_TEST_SUDO").unwrap_or_default();
+        let Some(mut desk) = desk(&kind) else { return };
+        let (first, tab) = (desk.id, desk.run.state.tabs[0].id);
+        desk.run.state.known_hosts_file = Some(desk.dir.path().join("known_hosts"));
+        desk.line("D=$(mktemp -d); cd $D; echo at $PWD.");
+        let found = |s: &Window| s.menu.as_ref().and_then(|m| m.found.clone());
+        let menu = |desk: &mut Desk| {
+            desk.wait(500);
+            let at = rune::PointerPress { x: 9.0, y: 9.0 };
+            let about = crate::menus::About::Tab(tab);
+            desk.run.update(move |s, _| s.open_menu(about, at));
+        };
+        for bad in [
+            r"x\047; touch ran; \047",
+            r"x\ntouch ran\n",
+            r"x\041\041",
+            r"\303\251",
+            "gone",
+        ] {
+            desk.line(&format!("cd $D; N=$(printf '{bad}.'); mkdir \"${{N%.}}\""));
+            desk.line("cd \"${N%.}\"; pwd");
+            if bad == "gone" {
+                desk.line("rmdir $D/gone");
+            }
+            menu(&mut desk);
+            desk.wait(1500);
+            assert_eq!(found(&desk.run.state), None, "{bad}");
+        }
+        desk.line("mkdir \"$D/a b;\\$(touch ran)\"; cd \"$D/a b;\\$(touch ran)\"");
+        menu(&mut desk);
+        desk.until("the folder", |s, _| found(s).is_some());
+        let at = found(&desk.run.state).unwrap();
+        let folder = at.folder.clone();
+        assert!(folder.ends_with("/a b;$(touch ran)"), "{folder}");
+        // A startup command would lead elsewhere, and a folder of another session is refused.
+        let pane = desk.run.state.panes.get_mut(&first).unwrap();
+        let Source::Remote(host) = &mut pane.source else {
+            panic!("not a host");
+        };
+        host.start = "cd /; touch ran".into();
+        desk.run.update(move |s, tx| {
+            let old = crate::menus::At {
+                start: at.start + 1,
+                ..at.clone()
+            };
+            s.duplicate_tab_in(tab, &old, tx);
+            assert_eq!(s.tabs.len(), 1);
+            s.duplicate_tab_in(tab, &at, tx);
+        });
+        desk.id = desk.run.state.focused().unwrap();
+        assert_ne!(desk.id, first);
+        desk.until("the copy", |s, id| s.panes[&id].is_live());
+        desk.wait(500);
+        desk.line("pwd | sed 's/^/in /'; ls -a | wc -l | sed 's/$/ files/'");
+        desk.sees("$(touch ran)");
+        desk.sees("2 files");
+        let wanted = folder.clone();
+        desk.until("its files", move |s, id| {
+            let panel = s.panes[&id].files.as_ref();
+            panel.is_some_and(|p| p.folder().is_some_and(|f| f.to_string() == wanted))
+        });
+        let parent = Path::new(&folder).parent().unwrap();
+        assert!(!parent.join("ran").exists());
+        let _ = fs::remove_dir_all(parent);
     }
 
     /// `TTY_TEST_ROOT_CONTAINER` has the name of one that runs, and that only root sees.

@@ -40,7 +40,9 @@ mod mark;
 mod menus;
 mod moving;
 mod nano;
+mod news;
 mod offer;
+mod outside;
 mod pace;
 mod palette;
 mod pane;
@@ -116,12 +118,15 @@ fn app(runtime: tokio::runtime::Handle, paths: Option<Paths>) -> App<Window> {
         app: app.handle(),
         runtime,
     };
+    let ran_before = news::ran_before(paths.as_ref());
     // Read before the window opens, so it opens in the right colours.
     let mut window = Window::new(link, paths);
     window.size = size::Size::opened_with(saved);
     window.watch_updates();
+    window.check_news(ran_before);
     window.open_remembered();
     window.check_hosts();
+    window.sweep_copies();
     // Example pictures have arguments of their own.
     if !cfg!(feature = "demo") {
         let wanted = arguments::read(start::arguments());
@@ -144,7 +149,13 @@ fn app(runtime: tokio::runtime::Handle, paths: Option<Paths>) -> App<Window> {
     // The name of the desktop entry, where Linux finds the icon.
     #[cfg(target_os = "linux")]
     let app = app.app_id("lux-tty");
-    app.titlebar(Titlebar::new(look::BAR).own_frame(true))
+    // Rootless X servers over SSH X11 forwarding (XQuartz, VcXsrv, XWin) often ignore
+    // `_NET_WM_MOVERESIZE`; with no Wayland display, keep the native frame there instead.
+    #[cfg(target_os = "linux")]
+    let own_frame = !forwarded_x11();
+    #[cfg(not(target_os = "linux"))]
+    let own_frame = true;
+    app.titlebar(Titlebar::new(look::BAR).own_frame(own_frame))
         .color_scheme(themes::scheme(appearance))
         .transparent(transparent)
         .window_backdrop(backdrop)
@@ -174,10 +185,18 @@ fn app(runtime: tokio::runtime::Handle, paths: Option<Paths>) -> App<Window> {
         .on_window_geometry(Window::window_changed)
         .on_placement(Window::window_placed)
         .on_quit(|s, _| {
+            s.drop_copies();
             s.remember_size();
             s.remember_at_end();
         })
         .on_open_failed(|_, error, _| start::failed(error))
+        // Rune also closes a window that it can no longer draw, and says so only here.
+        .on_close(|s, _| {
+            if let Some(error) = s.link.app.window_error() {
+                s.remember_at_end();
+                start::failed(&error);
+            }
+        })
         .on_close_request(|s, tx| match s.may_close(tx) {
             true => CloseResponse::Close,
             false => CloseResponse::Defer,
@@ -221,4 +240,62 @@ fn main() {
     start::run(|| app(runtime.handle().clone(), Paths::user()).try_run());
     // A disk in the network that is gone may never answer.
     runtime.shutdown_timeout(std::time::Duration::from_secs(2));
+}
+
+/// Whether `DISPLAY` points to a remote X11 display while no Wayland display is set.
+#[cfg(target_os = "linux")]
+fn forwarded_x11() -> bool {
+    let display = std::env::var("DISPLAY").unwrap_or_default();
+    let wayland = std::env::var("WAYLAND_DISPLAY").unwrap_or_default();
+    wayland.is_empty() && !display.is_empty() && !is_local_display(&display)
+}
+
+/// Whether `DISPLAY` names a local Unix-domain X11 socket, matching `libxcb`.
+#[cfg(any(target_os = "linux", test))]
+fn is_local_display(display: &str) -> bool {
+    if display.starts_with('/') {
+        return true;
+    }
+    let Some((before, _)) = display.rsplit_once(':') else {
+        return false;
+    };
+    match before.split_once('/') {
+        Some((protocol, _)) => protocol == "unix",
+        None => before.is_empty() || before == "unix",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remote_and_local_x11_displays_are_told_apart() {
+        for local in [
+            ":0",
+            ":0.0",
+            ":10",
+            "unix:0",
+            "unix:0.0",
+            "unix/:0",
+            "unix/host:0",
+            "/tmp/.X11-unix/X0",
+        ] {
+            assert!(is_local_display(local), "{local}");
+        }
+        for remote in [
+            "localhost:10.0",
+            "127.0.0.1:10.0",
+            "[::1]:10.0",
+            "::1:10.0",
+            "tcp/localhost:10.0",
+            "inet/127.0.0.1:10.0",
+            "inet6/::1:10.0",
+            "server.example:10.0",
+            "192.168.1.5:0",
+            "host.docker.internal:0.0",
+        ] {
+            assert!(!is_local_display(remote), "{remote}");
+        }
+    }
 }

@@ -18,12 +18,13 @@ use tty_core::{
 use tty_ghostty::{Event, Screen};
 use tty_safe::Memory;
 use tty_session::{
-    Direction, End, Options, Session, Shell, Size, TransferProgress, TransferSummary, Update, Wire,
-    ZmodemOptions, ZmodemUpdate, local_shells, spawn_local,
+    Direction, End, Options, Saved, Session, Shell, Size, TransferProgress, TransferSummary,
+    Update, Wire, ZmodemOptions, ZmodemUpdate, local_shells, spawn_local,
 };
 use tty_ssh::{Ask, Connection, Display, Error, Leftover, Pipe, RemotePath};
 
 use crate::actions::Action;
+use crate::arguments::enter;
 use crate::background::Background;
 use crate::checks::Checks;
 use crate::desktop::Desktop;
@@ -34,6 +35,7 @@ use crate::guests::Spot;
 use crate::identity::Waiting;
 use crate::layout::{Layout, PaneId};
 use crate::look::{Look, TERM_PAD};
+use crate::menus::{About, At};
 use crate::pace::Pace;
 use crate::palette::Palette;
 use crate::place::Place;
@@ -207,6 +209,9 @@ pub struct Pane {
     pub directory: String,
     /// Typed first in each new shell, to begin in the folder Lux was started for.
     pub enter: Option<String>,
+    /// Where the shell begins the first time. The startup command is left out then: it can lead
+    /// elsewhere, or mean something else there.
+    pub folder: Option<String>,
     pub place: Place,
     pub files: Option<FilesPanel>,
     /// The sidebar has yet to turn for this pane. Only its first connection does that, so one that
@@ -272,6 +277,7 @@ impl Pane {
             title: String::new(),
             directory: String::new(),
             enter: None,
+            folder: None,
             place: Place::default(),
             files: None,
             turns: true,
@@ -565,11 +571,15 @@ pub struct Window {
     pub known_hosts_file: Option<PathBuf>,
     pub safe: Keeper,
     pub updates: Updates,
+    /// An update that the sidebar still says something about.
+    pub news: bool,
     pub settings: Settings,
     /// How far down everything is, below the title bar that a Mac slides over a full screen.
     pub lowered: f32,
     /// What files were like before the editor saved them.
     pub versions: Versions,
+    /// The copies of files that are open in another program, while there are any.
+    pub copies: std::sync::Weak<crate::outside::Folder>,
     pub dark: bool,
     pub themes: Themes,
     pub background: Background,
@@ -584,6 +594,10 @@ pub struct Window {
     pub tab_room: f32,
     /// Stays where it was until the window closes.
     pub settings_page: crate::settings::Page,
+    /// What is searched for in the settings.
+    pub settings_find: TextEdit,
+    /// How wide the settings are, as the last layout had them.
+    pub settings_room: f32,
     /// A tab or pane that is being dragged.
     pub carry: Option<crate::arrange::Carry>,
     pub peek: crate::attached::Peek,
@@ -610,6 +624,8 @@ pub struct Window {
     pub questions: VecDeque<Question>,
     pub palette: Option<Palette>,
     pub menu: Option<crate::menus::Open>,
+    /// Counts them.
+    pub menus: u64,
     pub notice: Option<String>,
     notices: u64,
     /// Turns of the wheel that did not add up to a size yet.
@@ -638,9 +654,11 @@ impl Window {
             known_hosts_file: std::env::home_dir().map(|h| h.join(".ssh").join("known_hosts")),
             safe: Keeper::at(safe),
             updates: Updates::at(login),
+            news: false,
             settings: Settings::default(),
             lowered: 0.0,
             versions: Versions::default(),
+            copies: Default::default(),
             dark: true,
             themes: Themes::default(),
             background: Background::default(),
@@ -651,6 +669,8 @@ impl Window {
             active: 0,
             tab_room: 800.0,
             settings_page: Default::default(),
+            settings_find: Default::default(),
+            settings_room: crate::settings::WIDTH,
             carry: None,
             peek: Default::default(),
             panes: BTreeMap::new(),
@@ -668,6 +688,7 @@ impl Window {
             questions: VecDeque::new(),
             palette: None,
             menu: None,
+            menus: 0,
             notice: None,
             notices: 0,
             zoom: 0.0,
@@ -1052,6 +1073,13 @@ impl Window {
 
     /// Shows new panes in a tab after the current one.
     pub fn add_tab(&mut self, layout: Layout, focus: PaneId, tx: &mut Tx) {
+        let at = self.insert_tab(layout, focus);
+        self.show_tab(at, tx);
+        self.remember_tabs();
+    }
+
+    /// Adds a tab and leaves the one in use in front. Returns where it is.
+    pub fn insert_tab(&mut self, layout: Layout, focus: PaneId) -> usize {
         let tab = self.new_tab(layout, focus);
         // After the server in use, not between it and its files.
         let is_file = self.panes.get(&focus).is_some_and(|p| p.editor.is_some());
@@ -1061,8 +1089,7 @@ impl Window {
         });
         let at = after.and_then(|id| self.tab_at(id)).map_or(0, |at| at + 1);
         self.tabs.insert(at, tab);
-        self.show_tab(at, tx);
-        self.remember_tabs();
+        at
     }
 
     /// A pane that shows a made-up screen.
@@ -1133,7 +1160,12 @@ impl Window {
         for &id in ids {
             match self.panes.get(&id) {
                 Some(pane) if pane.is_unsaved() => {
-                    questions.push((id, Dialog::unsaved(id, pane.name())));
+                    let outside = pane.editor.as_ref().is_some_and(|e| e.outside.is_some());
+                    let dialog = match outside {
+                        true => Dialog::not_uploaded(id, pane.name()),
+                        false => Dialog::unsaved(id, pane.name()),
+                    };
+                    questions.push((id, dialog));
                 }
                 Some(pane) if pane.copies() > 0 => {
                     let dialog = Dialog::copying(id, pane.name(), pane.copies());
@@ -1241,13 +1273,93 @@ impl Window {
         self.duplicable(id).is_some()
     }
 
+    /// Whether that can also be in a folder that the system tells.
+    pub fn can_duplicate_in_folder(&self, id: u64) -> bool {
+        let pane = self.duplicable(id).map(|(_, pane)| &self.panes[&pane]);
+        pane.is_some_and(|p| match &p.source {
+            Source::Local(_) | Source::Remote(_) => true,
+            // In one of root, sudo may ask for a password first, and would take the folder for it.
+            Source::Guest(_, guest) => guest.inside().is_some(),
+            Source::Mux(..) | Source::Desktop(_) | Source::File(_) | Source::Serial(_) => false,
+        })
+    }
+
+    /// Looks for the folder of the tab that the menu is about, to open a copy in it.
+    pub fn find_menu_folder(&mut self) {
+        let Some(menu) = self.menu.clone() else {
+            return;
+        };
+        let About::Tab(tab) = menu.about else { return };
+        let Some((_, id)) = self.duplicable(tab) else {
+            return;
+        };
+        let pane = &self.panes[&id];
+        if !pane.is_live() || !self.can_duplicate_in_folder(tab) {
+            return;
+        }
+        let start = pane.start;
+        let found = move |s: &mut Window, folder: Option<String>, _: &mut Tx| {
+            if let Some(open) = s.menu.as_mut().filter(|open| **open == menu) {
+                open.found = folder.map(|folder| At {
+                    pane: id,
+                    start,
+                    folder,
+                });
+            }
+        };
+        if let Some(files) = pane.files_here(None) {
+            let linux = matches!(&pane.source, Source::Local(shell) if shell.linux().is_some());
+            // Windows can't tell whether tmux is in front there, with shells that are elsewhere.
+            if linux && pane.screen.as_ref().is_some_and(|s| s.alternate) {
+                return;
+            }
+            let work = async move {
+                let folder = files.await.1?.to_string();
+                // Lossy, or for WSL to read as more than a path.
+                let bad = |c: char| {
+                    c == '\u{fffd}' || linux && (c.is_control() || matches!(c, '"' | '\\'))
+                };
+                Some(folder).filter(|f| !f.contains(bad))
+            };
+            self.link.run(work, found);
+        } else if let Some(finder) = pane.place.finder() {
+            let work = async move {
+                let folder = finder.find().await.ok()??.folder?.to_string();
+                // What Linux calls a folder that is gone.
+                let gone = folder.ends_with(" (deleted)");
+                (!gone && enter(&folder).is_ok()).then_some(folder)
+            };
+            self.link.run(work, found);
+        }
+    }
+
     /// Opens a new tab after this one from its one session.
     pub fn duplicate_tab(&mut self, id: u64, tx: &mut Tx) {
+        self.duplicate(id, None, tx);
+    }
+
+    /// Whether `at` is about what the tab has in it now.
+    pub fn is_still_at(&self, id: u64, at: &At) -> bool {
+        let pane = self.duplicable(id).map(|(_, pane)| pane);
+        pane == Some(at.pane) && self.panes[&at.pane].start == at.start
+    }
+
+    /// The same, in the folder that the session is in.
+    pub fn duplicate_tab_in(&mut self, id: u64, at: &At, tx: &mut Tx) {
+        if self.is_still_at(id, at) {
+            self.duplicate(id, Some(at.folder.clone()), tx);
+        }
+    }
+
+    fn duplicate(&mut self, id: u64, folder: Option<String>, tx: &mut Tx) {
         let Some((at, pane)) = self.duplicable(id) else {
             return;
         };
         let source = self.panes[&pane].source.clone();
         let new = self.add_pane(source);
+        if let Some(pane) = self.panes.get_mut(&new) {
+            pane.folder = folder;
+        }
         let tab = self.new_tab(Layout::Pane(new), new);
         self.tabs.insert(at + 1, tab);
         self.show_tab(at + 1, tx);
@@ -1436,7 +1548,16 @@ impl Window {
         pane.stranger = None;
         pane.log = None;
         pane.zmodem = None;
-        let source = pane.source.clone();
+        let mut source = pane.source.clone();
+        // A host's has to wait for the connection.
+        if let Source::Local(shell) = &mut source
+            && let Some(folder) = pane.folder.take()
+        {
+            shell.saved = Some(Saved {
+                folder,
+                start: String::new(),
+            });
+        }
         self.close_unused();
         match source {
             Source::Local(shell) => match spawn_local(&shell, size) {
@@ -1461,7 +1582,7 @@ impl Window {
             },
             Source::Remote(host) => self.connect(id, *host, None, size),
             Source::Serial(host) => self.start_serial(id, *host, tx),
-            Source::Guest(host, guest) => match guest.command(&mark(id)) {
+            Source::Guest(host, guest) => match guest.command(&mark(id, self.panes[&id].start)) {
                 Ok(command) => self.connect(id, *host, Some(command), size),
                 Err(reason) => self.fail(id, tf!("Can't open {guest}", guest = guest.name), reason),
             },
@@ -1604,13 +1725,22 @@ impl Window {
             let _turn = turn;
             match result {
                 Ok((connection, wire, number, new)) => {
+                    let folder = s.panes.get_mut(&id).and_then(|p| p.folder.take());
+                    // The files go there as the shell does, and not first to where it starts.
+                    let ahead = folder.as_deref().filter(|_| s.settings.files_follow);
+                    let ahead = ahead.and_then(RemotePath::absolute);
+                    let goes_ahead = ahead.is_some();
                     if let Some(pane) = s.panes.get_mut(&id) {
                         // The window may have changed since, as one that opens maximized does.
                         if let Some(now) = pane.size.filter(|now| *now != size) {
                             wire.input.send_resize(now);
                         }
-                        pane.place = Place::new(&pane.source, &connection, number, &mark(id));
-                        if pane.kept.is_some() {
+                        pane.place =
+                            Place::new(&pane.source, &connection, number, &mark(id, start));
+                        if let Some(ahead) = ahead {
+                            pane.place.is_at(&ahead);
+                            pane.kept = Some(ahead);
+                        } else if pane.kept.is_some() {
                             pane.place.begin_anew();
                         }
                         pane.connection = Some(connection.clone());
@@ -1619,7 +1749,9 @@ impl Window {
                     s.open_ports(host.id, &connection);
                     s.attach(id, wire);
                     if let Some(pane) = s.panes.get(&id) {
-                        if own {
+                        if let Some(folder) = folder {
+                            begin_in_folder(pane, &folder, own);
+                        } else if own {
                             begin(pane, pane.enter.as_deref().unwrap_or_default());
                             begin(pane, &host.start);
                         } else {
@@ -1627,6 +1759,13 @@ impl Window {
                         }
                     }
                     s.bring_files(id);
+                    if let Some(pane) = s.panes.get_mut(&id)
+                        && goes_ahead
+                        && pane.files.is_none()
+                    {
+                        // By the time they are asked for, the shell may have moved.
+                        pane.kept = None;
+                    }
                     s.clear_leftovers(id);
                     s.watch_usage();
                     if new || s.look_loud == Some(host.id.into()) {
@@ -2401,6 +2540,16 @@ fn first_line(error: &StoreError) -> String {
     text.lines().next().unwrap_or_default().to_owned()
 }
 
+/// Types the command that enters `folder`, into the shell of a host or of a container. Never as a
+/// part of the command that opens the container, which the host runs.
+fn begin_in_folder(pane: &Pane, folder: &str, of_host: bool) {
+    match (enter(folder), &pane.session) {
+        (Ok(enter), _) if of_host => begin(pane, &enter),
+        (Ok(enter), Some(session)) => session.text_when_ready(format!("{enter}\r")),
+        _ => {}
+    }
+}
+
 /// Types what a host or a saved session is set to begin with.
 fn begin(pane: &Pane, start: &str) {
     if let (Some(session), false) = (&pane.session, start.is_empty()) {
@@ -2408,9 +2557,10 @@ fn begin(pane: &Pane, start: &str) {
     }
 }
 
-/// Tells the terminal of a pane from all others in its container, also those of another window.
-pub fn mark(id: PaneId) -> String {
-    format!("{}-{}.", std::process::id(), id.0)
+/// Tells the terminal of a pane from all others in its container, also those of another window, and
+/// from its own before it was started again: what ran in that one can live on.
+pub fn mark(id: PaneId, start: u64) -> String {
+    format!("{}-{}-{start}.", std::process::id(), id.0)
 }
 
 /// The path in a directory report, which is usually a `file://` URL.

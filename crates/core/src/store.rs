@@ -53,6 +53,8 @@ pub struct Paths {
     pub reopen: PathBuf,
     /// How large the window was.
     pub window: PathBuf,
+    /// The version whose "What's new" was put away.
+    pub news: PathBuf,
     /// Encrypted, and only `tty-safe` reads it.
     pub safe: PathBuf,
     /// What opens the safe by itself, encrypted by Windows. Only `tty-safe` reads it.
@@ -63,6 +65,8 @@ pub struct Paths {
     pub themes: PathBuf,
     /// Where the X server that comes with the app is unpacked. Nothing in it is worth keeping.
     pub x11: PathBuf,
+    /// Copies of files that are open in another program, for as long as they are.
+    pub edits: PathBuf,
 }
 
 impl Paths {
@@ -88,6 +92,7 @@ impl Paths {
         // Programs don't belong in a folder that companies copy from PC to PC.
         if let Some(dirs) = directories::ProjectDirs::from("", "", NAME) {
             paths.x11 = dirs.cache_dir().join("x11");
+            paths.edits = dirs.cache_dir().join("edits");
             // Apart from the safe, so a copy of the one folder does not have both.
             paths.safe_key = dirs.data_local_dir().join("safe.key");
         }
@@ -102,11 +107,13 @@ impl Paths {
             open: dir.join("open.toml"),
             reopen: dir.join("reopen.toml"),
             window: dir.join("window.toml"),
+            news: dir.join("news"),
             safe: dir.join("passwords.safe"),
             safe_key: dir.join("safe.key"),
             login: dir.join("github.login"),
             themes: dir.join("themes"),
             x11: dir.join("x11"),
+            edits: dir.join("edits"),
         }
     }
 }
