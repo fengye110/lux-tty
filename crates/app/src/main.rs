@@ -218,7 +218,133 @@ fn main() {
         .enable_all()
         .build()
         .expect("the system can start threads");
-    start::run(|| app(runtime.handle().clone(), Paths::user()).try_run());
+    start::run(|| {
+        let app = app(runtime.handle().clone(), Paths::user());
+        #[cfg(target_os = "linux")]
+        if let Some(display) = remote_x11_display() {
+            // Rootless X servers used for SSH X11 forwarding (such as XQuartz, VcXsrv, or XWin)
+            // often do not implement `_NET_WM_MOVERESIZE`, so a frame Rune draws could not be
+            // moved or resized. Checking the displays Rune opened binds the choice to the actual
+            // event-loop backend (including any Wayland-to-X11 fallback), leaving native
+            // decorations on so the client's window manager or rootless X server draws the frame.
+            // Local sessions stay on `App::try_run` so Rune prewarms `FONTS` during launch.
+            return rune::try_run_windows_with(rune::RunOptions::default(), move |displays| {
+                let app = if is_forwarded_x11(
+                    displays.iter().filter_map(rune::Display::native_id),
+                    Some(&display),
+                ) {
+                    app.titlebar(Titlebar::new(look::BAR).own_frame(false))
+                } else {
+                    app
+                };
+                [rune::WindowSpec::from_app("main", app)]
+            });
+        }
+        app.try_run()
+    });
     // A disk in the network that is gone may never answer.
     runtime.shutdown_timeout(std::time::Duration::from_secs(2));
+}
+
+/// The remote `DISPLAY` value when `DISPLAY` points to a non-local X11 transport.
+#[cfg(target_os = "linux")]
+fn remote_x11_display() -> Option<String> {
+    let display = std::env::var_os("DISPLAY")?.to_string_lossy().into_owned();
+    (!display.is_empty() && !is_local_display(&display)).then_some(display)
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn is_forwarded_x11(
+    mut native_ids: impl Iterator<Item = rune::NativeDisplayId>,
+    display: Option<&str>,
+) -> bool {
+    let is_x11 = native_ids.any(|id| {
+        matches!(
+            id,
+            rune::NativeDisplayId::X11Crtc(_) | rune::NativeDisplayId::X11Output(_)
+        )
+    });
+    is_x11 && display.is_some_and(|d| !d.is_empty() && !is_local_display(d))
+}
+
+/// Whether `DISPLAY` names a local Unix-domain X11 socket, matching `libxcb`.
+#[cfg(any(target_os = "linux", test))]
+fn is_local_display(display: &str) -> bool {
+    if display.starts_with('/') {
+        return true;
+    }
+    let Some((before, _)) = display.rsplit_once(':') else {
+        return false;
+    };
+    match before.split_once('/') {
+        Some((protocol, _)) => protocol == "unix",
+        None => before.is_empty() || before == "unix",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rune::NativeDisplayId;
+
+    use super::*;
+
+    #[test]
+    fn remote_and_local_x11_displays_are_told_apart() {
+        for local in [
+            ":0",
+            ":0.0",
+            ":10",
+            "unix:0",
+            "unix:0.0",
+            "unix/:0",
+            "unix/host:0",
+            "/tmp/.X11-unix/X0",
+        ] {
+            assert!(
+                !is_forwarded_x11([NativeDisplayId::X11Crtc(1)].into_iter(), Some(local)),
+                "{local}"
+            );
+        }
+        for remote in [
+            "localhost:10.0",
+            "127.0.0.1:10.0",
+            "[::1]:10.0",
+            "::1:10.0",
+            "tcp/localhost:10.0",
+            "inet/127.0.0.1:10.0",
+            "inet6/::1:10.0",
+            "server.example:10.0",
+            "192.168.1.5:0",
+            "host.docker.internal:0.0",
+        ] {
+            assert!(
+                is_forwarded_x11([NativeDisplayId::X11Crtc(0)].into_iter(), Some(remote)),
+                "{remote}"
+            );
+            assert!(
+                is_forwarded_x11([NativeDisplayId::X11Output(1)].into_iter(), Some(remote)),
+                "{remote}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_an_active_x11_backend_counts_as_forwarded() {
+        assert!(!is_forwarded_x11(
+            [NativeDisplayId::Wayland(1)].into_iter(),
+            Some("localhost:10.0"),
+        ));
+        assert!(!is_forwarded_x11(
+            std::iter::empty(),
+            Some("localhost:10.0"),
+        ));
+        assert!(!is_forwarded_x11(
+            [NativeDisplayId::X11Crtc(0)].into_iter(),
+            None,
+        ));
+        assert!(!is_forwarded_x11(
+            [NativeDisplayId::X11Crtc(0)].into_iter(),
+            Some(""),
+        ));
+    }
 }
