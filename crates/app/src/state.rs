@@ -205,6 +205,8 @@ pub struct Pane {
     /// What the program calls itself.
     pub title: String,
     pub directory: String,
+    /// Typed first in each new shell, to begin in the folder Lux was started for.
+    pub enter: Option<String>,
     pub place: Place,
     pub files: Option<FilesPanel>,
     /// The sidebar has yet to turn for this pane. Only its first connection does that, so one that
@@ -269,6 +271,7 @@ impl Pane {
             images: term::Images::default(),
             title: String::new(),
             directory: String::new(),
+            enter: None,
             place: Place::default(),
             files: None,
             turns: true,
@@ -573,6 +576,8 @@ pub struct Window {
     /// How many dialogs there were, to tell them apart.
     pub asked: u64,
     pub scale: f32,
+    /// How large the window is, for the next start.
+    pub size: crate::size::Size,
     pub tabs: Vec<Tab>,
     pub active: usize,
     /// How wide the place for the tabs is. A guess until the first layout, as a picture has only one.
@@ -641,6 +646,7 @@ impl Window {
             background: Background::default(),
             asked: 0,
             scale: 1.0,
+            size: Default::default(),
             tabs: Vec::new(),
             active: 0,
             tab_room: 800.0,
@@ -1599,6 +1605,10 @@ impl Window {
             match result {
                 Ok((connection, wire, number, new)) => {
                     if let Some(pane) = s.panes.get_mut(&id) {
+                        // The window may have changed since, as one that opens maximized does.
+                        if let Some(now) = pane.size.filter(|now| *now != size) {
+                            wire.input.send_resize(now);
+                        }
                         pane.place = Place::new(&pane.source, &connection, number, &mark(id));
                         if pane.kept.is_some() {
                             pane.place.begin_anew();
@@ -1610,6 +1620,7 @@ impl Window {
                     s.attach(id, wire);
                     if let Some(pane) = s.panes.get(&id) {
                         if own {
+                            begin(pane, pane.enter.as_deref().unwrap_or_default());
                             begin(pane, &host.start);
                         } else {
                             s.begin_in_container(pane, &host);
