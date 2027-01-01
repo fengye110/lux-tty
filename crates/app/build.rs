@@ -34,7 +34,9 @@ fn git() {
     };
     let commit = commit.trim();
     if !commit.is_empty() {
-        println!("cargo:rustc-env=LUX_GIT_COMMIT={commit}");
+        // Uncommitted changes must not pass for the commit.
+        let mark = if dirty(&manifest) { "-dirty" } else { "" };
+        println!("cargo:rustc-env=LUX_GIT_COMMIT={commit}{mark}");
     }
     // A new commit, a switch or a pull changes one of these. Without a line for it, Cargo would
     // keep the old commit in the program.
@@ -60,6 +62,15 @@ fn run(manifest: &Path, args: &[&str]) -> Option<String> {
         .status
         .success()
         .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// Whether tracked files have changes that are not committed yet. Untracked files do not count.
+fn dirty(manifest: &Path) -> bool {
+    Command::new("git")
+        .args(["diff", "--quiet", "HEAD"])
+        .current_dir(manifest)
+        .status()
+        .is_ok_and(|status| status.code() == Some(1))
 }
 
 /// The moment of this build, in Beijing time, which the about line in settings shows.

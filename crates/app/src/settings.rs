@@ -530,14 +530,18 @@ fn app_page(s: &Window, l: &'static Look) -> Vec<El> {
         .gap(8.0)
         .child(act(t("Import…"), Action::Import))
         .child(act(t("Export…"), Action::ExportSetup));
-    let updates = crate::update::setting(s, l).map(|button| {
-        let news = line(
-            t("Look for updates every day"),
-            t("Asks GitHub. Nothing is installed until you say so."),
-            news,
-        );
-        [line(t("Updates"), &crate::update::about(), button), news]
-    });
+    let updates = match crate::update::setting(s, l) {
+        Some(button) => {
+            let news = line(
+                t("Look for updates every day"),
+                t("Asks GitHub. Nothing is installed until you say so."),
+                news,
+            );
+            vec![line(t("Updates"), &crate::update::about(), button), news]
+        }
+        // Where the program cannot update itself, the build is still worth showing.
+        None => vec![line(t("Version"), &crate::update::about(), el())],
+    };
     let mut rows: Vec<El> = Vec::new();
     rows.extend(crate::language::rows(s, l).into_iter().flatten());
     rows.push(line(t("Master password at every start"), "", ask_master));
@@ -546,7 +550,7 @@ fn app_page(s: &Window, l: &'static Look) -> Vec<El> {
     }
     rows.push(line(t("Hotkeys"), "", hotkeys));
     rows.push(line(t("Backup"), "", setup));
-    rows.extend(updates.into_iter().flatten());
+    rows.extend(updates);
     rows
 }
 
