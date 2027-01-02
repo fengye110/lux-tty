@@ -61,6 +61,10 @@ pub enum Order {
     Match,
     /// The same, now and in any case, also when it looks right from here.
     Fit,
+    /// Alt+Tab, or Alt+Shift+Tab backward, as keys sent to the desktop.
+    AltTab {
+        backward: bool,
+    },
     /// To see whether it still listens.
     Ping,
     End,
@@ -208,6 +212,8 @@ impl Order {
             Order::Scale => Sheet::new(6),
             Order::Match => Sheet::new(7),
             Order::Fit => Sheet::new(8),
+            Order::AltTab { backward: false } => Sheet::new(9),
+            Order::AltTab { backward: true } => Sheet::new(10),
         };
         sheet.send(to)
     }
@@ -240,6 +246,8 @@ impl Order {
             6 => Order::Scale,
             7 => Order::Match,
             8 => Order::Fit,
+            9 => Order::AltTab { backward: false },
+            10 => Order::AltTab { backward: true },
             _ => return Err(nonsense()),
         };
         page.done(order)
@@ -312,6 +320,8 @@ mod tests {
             Order::Scale,
             Order::Match,
             Order::Fit,
+            Order::AltTab { backward: false },
+            Order::AltTab { backward: true },
             Order::Delete,
             Order::Ping,
             Order::End,

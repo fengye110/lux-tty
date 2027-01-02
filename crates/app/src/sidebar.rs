@@ -446,7 +446,10 @@ impl Window {
         let before = self.library.clone();
         change(&mut self.library);
         self.sidebar.undo = Some(Box::new([before, self.library.clone()]));
-        self.save_library()
+        let saved = self.save_library();
+        self.adopt_capture_settings();
+        self.sync_capture();
+        saved
     }
 
     /// Gives the selected hosts a tag, or none if it has no name.
@@ -455,7 +458,7 @@ impl Window {
         self.change_hosts(|l| l.mark(&hosts, tag));
     }
 
-    fn undo_hosts(&mut self) {
+    pub(crate) fn undo_hosts(&mut self) {
         let Some(undo) = self.sidebar.undo.take() else {
             return self.say(t("Nothing to undo"));
         };
@@ -463,6 +466,8 @@ impl Window {
         if self.library.put_back(&before, &after) {
             self.sidebar.picks.clear();
             self.save_library();
+            self.adopt_capture_settings();
+            self.sync_capture();
             self.stop_stray_visit();
             self.say(t("Undone"));
         } else {

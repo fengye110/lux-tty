@@ -245,6 +245,9 @@ impl Shown {
                     self.look_at_size();
                 }
                 Order::Fit => self.fit_now(),
+                Order::AltTab { backward } => {
+                    drop(control.map(|control| control.alt_tab(backward)));
+                }
                 Order::Delete => drop(control.map(Control::delete)),
                 Order::End => match control.is_some_and(Control::disconnect) {
                     true => self.wait(LEAVE, GOODBYE),

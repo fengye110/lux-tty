@@ -48,6 +48,7 @@ pub enum Action {
     Paste,
     SelectAll,
     SendDelete,
+    CaptureKeys,
     Bigger,
     Smaller,
     NormalSize,
@@ -151,6 +152,7 @@ impl Action {
             Action::Paste => later("Paste"),
             Action::SelectAll => later("Select all"),
             Action::SendDelete => later("Send Ctrl+Alt+Del"),
+            Action::CaptureKeys => later("Send Alt+Tab to the remote desktop"),
             Action::Bigger => later("Larger text"),
             Action::Smaller => later("Smaller text"),
             Action::NormalSize => later("Reset text size"),
@@ -188,6 +190,7 @@ impl Window {
     pub fn hotkeys_changed(&mut self, _tx: &mut Tx) {
         #[cfg(target_os = "macos")]
         crate::mac::set_menus(self);
+        self.sync_capture();
     }
 
     /// On a Mac these are also the keys of every field, list and window. So they are the terminal's
@@ -332,6 +335,7 @@ impl Window {
             }
             Action::Copy | Action::Paste | Action::SelectAll => {}
             Action::SendDelete => self.send_delete(),
+            Action::CaptureKeys => self.toggle_capture_focused(tx),
             Action::Bigger => self.set_font_size(self.settings.font_size + 1.0),
             Action::Smaller => self.set_font_size(self.settings.font_size - 1.0),
             Action::NormalSize => {

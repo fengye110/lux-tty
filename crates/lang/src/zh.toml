@@ -1508,3 +1508,14 @@
 "Hosts list" = "主机列表"
 "No matching setting" = "没有匹配的设置"
 "Search settings" = "搜索设置"
+
+# Remote desktops
+"Remote desktops" = "远程桌面"
+"Send Alt+Tab to the remote desktop" = "将 Alt+Tab 发送到远程桌面"
+"Send Alt+Tab to this desktop" = "将 Alt+Tab 发送到此桌面"
+"Alt+Tab goes to this desktop" = "Alt+Tab 会发送到此桌面"
+"Alt+Tab now goes to the remote desktop" = "Alt+Tab 现在会发送到远程桌面"
+"Alt+Tab goes to local windows again" = "Alt+Tab 已恢复为切换本地窗口"
+"Alt+Tab capture could not start" = "无法启动 Alt+Tab 捕获"
+"Alt+Tab capture stopped" = "Alt+Tab 捕获已停止"
+"Use letters, digits, function keys or named keys" = "请使用字母、数字、功能键或命名按键"

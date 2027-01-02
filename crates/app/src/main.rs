@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod actions;
+mod alt_tab;
 mod arguments;
 mod arrange;
 mod attached;
@@ -117,9 +118,16 @@ fn app(runtime: tokio::runtime::Handle, paths: Option<Paths>) -> App<Window> {
         app: app.handle(),
         runtime,
     };
+    let caught = link.app.clone();
+    let listening = tty_capture::listen(move |event| {
+        caught.update(move |s, _| s.caught_key(event));
+    });
     let ran_before = news::ran_before(paths.as_ref());
     // Read before the window opens, so it opens in the right colours.
     let mut window = Window::new(link, paths);
+    if tty_capture::is_here() && !listening {
+        window.say(tty_lang::t("Alt+Tab capture could not start"));
+    }
     window.size = size::Size::opened_with(saved);
     window.watch_updates();
     window.check_news(ran_before);
@@ -153,6 +161,7 @@ fn app(runtime: tokio::runtime::Handle, paths: Option<Paths>) -> App<Window> {
         .transparent(transparent)
         .window_backdrop(backdrop)
         .on_ime(|s, ime, _| s.ime(ime))
+        .on_focus(|s, front, _| s.note_window_focus(front))
         .on_key_capture(|s, event, tx| {
             s.safe.touch();
             let busy = s.dialog.is_some() || !s.questions.is_empty();

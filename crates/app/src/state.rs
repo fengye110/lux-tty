@@ -138,6 +138,16 @@ pub enum Run {
     },
 }
 
+/// How saving the host list went.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SaveOutcome {
+    Ok,
+    /// Another window wrote the file first. Its value was loaded and the local change was not saved.
+    Changed,
+    /// The file could not be written at all.
+    Failed,
+}
+
 /// A connection that was lost sooner than this is not worth trying again by itself: the server
 /// may end each one.
 const SETTLED: Duration = Duration::from_secs(20);
@@ -563,6 +573,11 @@ pub struct Window {
     pub sidebar: Sidebar,
     /// The terminal that has the keyboard.
     pub typing: Option<PaneId>,
+    /// Whether the window is in front.
+    pub front: bool,
+    /// Changes with focus, tabs and the window being in front, so an old caught key is not taken
+    /// for a new target.
+    pub capture_epoch: u64,
     /// Whether the window was left, and not yet clicked since.
     pub left: bool,
     pub dialog: Option<Dialog>,
@@ -631,6 +646,8 @@ impl Window {
             font_epoch: 0,
             sidebar: Sidebar::default(),
             typing: None,
+            front: true,
+            capture_epoch: 0,
             left: false,
             dialog: None,
             later: VecDeque::new(),
@@ -760,6 +777,8 @@ impl Window {
                 self.library.repair();
                 self.stop_stray_visit();
                 self.settle_undetected();
+                self.adopt_capture_settings();
+                self.sync_capture();
                 let problems = self.library.problems();
                 let known = before.problems();
                 if let Some(new) = problems.iter().find(|p| !known.contains(p)) {
@@ -771,26 +790,34 @@ impl Window {
         }
     }
 
-    /// False when it was not saved, which the user is told. The list may then be another one.
-    pub fn save_library(&mut self) -> bool {
+    /// How saving the host list went, telling the user when it did not.
+    pub fn save_library_outcome(&mut self) -> SaveOutcome {
         self.settle_undetected();
         // There may be new ones, or a folder was unfolded.
         self.check_hosts();
         let Some(file) = &mut self.hosts_file else {
-            return true;
+            return SaveOutcome::Ok;
         };
         match file.save(&self.library) {
-            Ok(()) => return true,
+            Ok(()) => SaveOutcome::Ok,
             // Rare, as a window looks at the file when it comes to the front.
             Err(StoreError::Changed(_)) => {
                 self.look_at_hosts();
                 self.say(t(
                     "Host list changed in another window. Last change not saved, repeat it",
                 ));
+                SaveOutcome::Changed
             }
-            Err(e) => self.say(tf!("The host list was not saved. {e}", e)),
+            Err(e) => {
+                self.say(tf!("The host list was not saved. {e}", e));
+                SaveOutcome::Failed
+            }
         }
-        false
+    }
+
+    /// False when it was not saved, which the user is told. The list may then be another one.
+    pub fn save_library(&mut self) -> bool {
+        self.save_library_outcome() == SaveOutcome::Ok
     }
 
     pub fn save_finds(&mut self) {
@@ -971,6 +998,7 @@ impl Window {
         if at >= self.tabs.len() {
             return;
         }
+        self.capture_epoch = self.capture_epoch.wrapping_add(1);
         self.active = at;
         self.note_shown(at);
         self.tabs[at].bell = false;
@@ -988,6 +1016,7 @@ impl Window {
         crate::attached::scroll_to(self, self.tabs[at].id, tx);
         self.title_window(tx);
         self.refocus(tx);
+        self.sync_capture();
     }
 
     fn title_window(&self, tx: &mut Tx) {

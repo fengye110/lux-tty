@@ -15,11 +15,12 @@ use tty_core::Host;
 use tty_rdp::{ARGUMENT, Connect, Desktop, End, News, Order, codes};
 use tty_ssh::{Ask, Field, SAVED_WRONG, Saved, Whose, Zeroizing};
 
+use crate::alt_tab::same_saved_place;
 use crate::dialogs::Dialog;
 use crate::icons;
 use crate::layout::PaneId;
 use crate::look::Look;
-use crate::state::{Pane, Run, Window, explain};
+use crate::state::{Pane, Run, SaveOutcome, Window, explain};
 use crate::view::icon_toggle;
 
 /// How often a password may be wrong. Windows locks accounts after a few.
@@ -241,8 +242,13 @@ impl Window {
     /// Shows a remote desktop in a pane.
     pub fn connect_remote(&mut self, id: PaneId, mut host: Host) {
         // The switch may have been turned since the pane was opened.
-        if let Some(now) = self.library.host(host.id).filter(|h| h.same_place(&host)) {
-            (host.own_clipboard, host.scaled) = (now.own_clipboard, now.scaled);
+        if let Some(now) = self
+            .library
+            .host(host.id)
+            .filter(|h| same_saved_place(&host, h))
+        {
+            (host.own_clipboard, host.scaled, host.capture_alt_tab) =
+                (now.own_clipboard, now.scaled, now.capture_alt_tab);
         }
         if let Err(reason) = host.check() {
             return self.fail(id, t("Can't connect").into(), reason.into());
@@ -257,7 +263,8 @@ impl Window {
             return;
         };
         if let Some(shown) = pane.desktop_host() {
-            (shown.own_clipboard, shown.scaled) = (host.own_clipboard, host.scaled);
+            (shown.own_clipboard, shown.scaled, shown.capture_alt_tab) =
+                (host.own_clipboard, host.scaled, host.capture_alt_tab);
         }
         let start = pane.start_count();
         let [width, height] = pane.pointer.area.unwrap_or([1024.0, 768.0]);
@@ -327,6 +334,7 @@ impl Window {
             // Windows has given it the keyboard already. Lux has to know, too.
             News::Clicked if self.typing != Some(id) && self.is_shown(id) => {
                 self.focus_pane(id, tx);
+                self.term_focus(id, true);
             }
             News::Released if self.focused() == Some(id) => self.leave_remote(id, tx),
             News::Fixed => {
@@ -545,16 +553,24 @@ impl Window {
             return false;
         };
         self.look_at_hosts();
-        if let Some(now) = self.library.host(host.id).filter(|h| h.same_place(&host)) {
+        if let Some(now) = self
+            .library
+            .host(host.id)
+            .filter(|h| same_saved_place(&host, h))
+        {
             let mut changed = now.clone();
             change(&mut changed);
             let before = self.library.clone();
             self.library.put(changed.clone());
-            if !self.save_library() {
-                if self.library.host(changed.id) == Some(&changed) {
-                    self.library = before;
+            match self.save_library_outcome() {
+                SaveOutcome::Ok => {}
+                SaveOutcome::Changed => return false,
+                SaveOutcome::Failed => {
+                    if self.library.host(changed.id) == Some(&changed) {
+                        self.library = before;
+                    }
+                    return false;
                 }
-                return false;
             }
         }
         if let Some(host) = self.panes.get_mut(&id).and_then(Pane::desktop_host) {

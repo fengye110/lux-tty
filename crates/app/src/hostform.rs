@@ -213,6 +213,8 @@ impl Window {
         }
         self.close_dialog(tx);
         self.show_in_list(host.id, tx);
+        self.adopt_capture_settings();
+        self.sync_capture();
         self.settle_sign_in(&host, sign);
         if leads_elsewhere || detects_again {
             self.visit_new(host.id);
@@ -510,6 +512,11 @@ fn switches(l: &Look, form: &HostForm, mut body: El) -> El {
         }
         let about = "";
         body = body.child(setting(l, t("Open in separate window"), about, own));
+    }
+    if cfg!(windows) && (is(&Protocol::Vnc) || is(&Protocol::Rdp) && !form.host.own_window) {
+        const WORDS: &str = later("Send Alt+Tab to the remote desktop");
+        let toggle = |host: &mut Host| host.capture_alt_tab = !host.capture_alt_tab;
+        body = body.child(plain(l, t(WORDS), form.host.capture_alt_tab, toggle));
     }
     body
 }

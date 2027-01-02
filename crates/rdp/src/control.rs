@@ -54,6 +54,8 @@ const KINDS: [GUID; 2] = [
 const ASK_ABOUT_STRANGERS: i32 = 2;
 /// The numbers for this in Windows are "locally", "remotely" and "remotely in full screen".
 const KEYS_THERE_IN_FULL_SCREEN: i32 = 2;
+/// The bits that tell [`IMsRdpClientNonScriptable::SendKeys`] that a key is let go.
+const LET_GO: i32 = (3u32 << 30) as i32;
 
 /// What the control says, by number. Those that are not here it is asked for by name.
 pub mod events {
@@ -747,7 +749,6 @@ impl Control {
         // As in the message for a key: its scan code from bit 16, and bit 24 for the keys that
         // later keyboards added.
         const KEYS: [i32; 3] = [0x1d << 16, 0x38 << 16, 0x53 << 16 | 1 << 24];
-        const LET_GO: i32 = (3u32 << 30) as i32;
         let [ctrl, alt, delete] = KEYS;
         let keys = [
             ctrl,
@@ -763,6 +764,19 @@ impl Control {
         unsafe {
             client
                 .SendKeys(keys.len() as i32, up.as_ptr(), keys.as_ptr())
+                .ok()
+        }
+    }
+
+    /// Alt+Tab, or Alt+Shift+Tab backward, sent into the desktop.
+    pub fn alt_tab(&self, backward: bool) -> Result<()> {
+        let (keys, up, count) = alt_tab_keys(backward);
+        let up = up.map(VARIANT_BOOL::from);
+        let client: IMsRdpClientNonScriptable = self.client.cast()?;
+        // SAFETY: both lists are as long as it is told.
+        unsafe {
+            client
+                .SendKeys(count as i32, up.as_ptr(), keys.as_ptr())
                 .ok()
         }
     }
@@ -784,6 +798,26 @@ impl Control {
         let words = words(&said.ok()?)?;
         let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
         (!words.is_empty()).then_some(words)
+    }
+}
+
+/// The scan codes of Alt(+Shift)+Tab, with whether each is let go and how many of the six slots are
+/// used. The order is Alt down, optional Shift down, Tab down and up, optional Shift up, Alt up.
+fn alt_tab_keys(backward: bool) -> ([i32; 6], [bool; 6], usize) {
+    const ALT: i32 = 0x38 << 16;
+    const SHIFT: i32 = 0x2a << 16;
+    const TAB: i32 = 0x0f << 16;
+    match backward {
+        true => (
+            [ALT, SHIFT, TAB, TAB | LET_GO, SHIFT | LET_GO, ALT | LET_GO],
+            [false, false, false, true, true, true],
+            6,
+        ),
+        false => (
+            [ALT, TAB, TAB | LET_GO, ALT | LET_GO, 0, 0],
+            [false, false, true, true, false, false],
+            4,
+        ),
     }
 }
 
@@ -946,5 +980,26 @@ mod tests {
         assert_eq!(scales(125), (125, 140));
         assert_eq!(scales(200), (200, 180));
         assert_eq!(scales(0), (100, 100));
+    }
+
+    #[test]
+    fn alt_tab_presses_and_releases_every_key_in_order() {
+        for backward in [false, true] {
+            let (keys, up, count) = alt_tab_keys(backward);
+            assert_eq!(count, if backward { 6 } else { 4 });
+            assert_eq!(
+                up.iter().take(count).filter(|released| **released).count(),
+                count / 2
+            );
+            for (key, released) in keys.iter().zip(up).take(count) {
+                assert_eq!((key & LET_GO) == LET_GO, released);
+            }
+            let scans: Vec<i32> = keys[..count].iter().map(|key| (key >> 16) & 0xff).collect();
+            let expected: &[i32] = match backward {
+                true => &[0x38, 0x2a, 0x0f, 0x0f, 0x2a, 0x38],
+                false => &[0x38, 0x0f, 0x0f, 0x38],
+            };
+            assert_eq!(scans, expected);
+        }
     }
 }

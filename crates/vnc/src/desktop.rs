@@ -54,17 +54,26 @@ struct Point {
 /// An open desktop. Dropping it closes the connection.
 pub struct Desktop {
     input: UnboundedSender<Input>,
-    pump: AbortHandle,
+    pump: Option<AbortHandle>,
 }
 
 impl Drop for Desktop {
     fn drop(&mut self) {
         // Closing the channel is not enough: it may be waiting for a server that doesn't read.
-        self.pump.abort();
+        if let Some(pump) = self.pump.take() {
+            pump.abort();
+        }
     }
 }
 
 impl Desktop {
+    /// A desktop that leads nowhere, for tests that need a connected one.
+    #[cfg(any(test, feature = "demo"))]
+    pub fn detached_for_test() -> Desktop {
+        let (input, _) = mpsc::unbounded_channel();
+        Desktop { input, pump: None }
+    }
+
     fn send(&self, input: Input) {
         // Once it is over nobody listens, and [`News::Ended`] says so.
         let _ = self.input.send(input);
@@ -171,7 +180,10 @@ pub async fn open(
         told: Instant::now(),
     };
     let pump = tokio::spawn(pump.run(inputs)).abort_handle();
-    Ok(Desktop { input, pump })
+    Ok(Desktop {
+        input,
+        pump: Some(pump),
+    })
 }
 
 fn explain(e: VncError, asked: bool) -> Error {
