@@ -16,7 +16,7 @@ Fast and flexible. A session manager for all your servers.
 
 [Website](https://lux.vibo.sh) &nbsp;·&nbsp; [Wiki](docs/wiki/index.md) &nbsp;·&nbsp; [Releases](https://github.com/Vib0/lux-tty/releases) &nbsp;·&nbsp; [Security](SECURITY.md)
 
-[![Tests](https://github.com/Vib0/lux-tty/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/Vib0/lux-tty/actions/workflows/check.yml)
+[![Check](https://github.com/Vib0/lux-tty/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/Vib0/lux-tty/actions/workflows/check.yml)
 [![MIT license](https://img.shields.io/badge/license-MIT-7fd1bd?labelColor=16191b)](LICENSE)
 ![Platforms: Windows, macOS, Linux (preview)](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux%20%28preview%29-7fd1bd?labelColor=16191b)
 [![Terminal: Ghostty engine](https://img.shields.io/badge/terminal-Ghostty%20engine-7fd1bd?labelColor=16191b&logo=ghostty&logoColor=white)](https://ghostty.org)

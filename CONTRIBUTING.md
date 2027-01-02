@@ -145,8 +145,8 @@ it, runs the tests and draws pictures. All it makes is in `target`.
 
 ## Building on GitHub
 
-- `.github/workflows/check.yml` runs Clippy and the tests on Windows for every push to `main` or `check/…`, and
-  `cargo deny`: known holes in dependencies, and licences (`deny.toml`).
+- `.github/workflows/check.yml` runs Clippy on Windows and builds `Lux-Setup.exe` for every push to `feat/…` and
+  pull request, and `cargo deny`: known holes in dependencies, and licences (`deny.toml`).
   Text files alone don't start it, and a newer push stops the older run.
 - `.github/workflows/release.yml` needs a commit that `check.yml` has passed, tests it on Linux with a real
   SSH server, and builds all systems at the same time, without a cache. Once Windows, Linux and Apple silicon are

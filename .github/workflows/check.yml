@@ -1,9 +1,10 @@
-# Tests on Windows. The tests that need a Unix SSH server run in release.yml, and before each push.
-name: Tests
+# Clippy on Windows. The tests that need a Unix SSH server run in release.yml, and before each push.
+# It also builds Lux-Setup.exe as release.yml does.
+name: Check
 
 on:
   push:
-    branches: [main, "check/**"]
+    branches: ["feat/**"]
     paths-ignore: ["**.md", "docs/**", LICENSE, "scripts/**"]
   pull_request:
     paths-ignore: ["**.md", "docs/**", LICENSE, "scripts/**"]
@@ -39,9 +40,14 @@ jobs:
       - run: command -v cargo-deny || cargo install cargo-deny@0.22.3 --locked
       - run: cargo deny --locked check
 
+  # The X server that goes into Lux-Setup.exe.
+  x11:
+    uses: ./.github/workflows/x11.yml
+
   windows:
+    needs: x11
     runs-on: windows-2022
-    timeout-minutes: 45
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -57,18 +63,8 @@ jobs:
             target
           key: windows-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml') }}
           restore-keys: windows-
-      - run: cargo test --workspace --locked --no-run
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo build -p tty-app --locked
-      - run: scripts/check-program.ps1 target/debug/tty-app.exe
-      # To try a change by hand. Unsigned, and without the X server.
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: untested-Lux-windows
-          path: target/debug/tty-app.exe
-          if-no-files-found: error
-          retention-days: 7
-      # Before the tests, so that a failing one doesn't cost the whole build again.
+      # Before the release build, so that a failing one doesn't cost the whole build again.
       - if: steps.cache.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -78,4 +74,23 @@ jobs:
             ~/.cargo/git/db
             target
           key: ${{ steps.cache.outputs.cache-primary-key }}
-      - run: cargo test --workspace --locked
+      # Lux-Setup.exe, as release.yml builds it.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: lux-x11
+          path: target/x11
+      - name: Build the release program with the X server
+        env:
+          LUX_X11: ${{ github.workspace }}\target\x11\lux-x11.tar.gz
+        run: cargo build --release --locked -p tty-app -p tty-release
+      - run: scripts/check-program.ps1 target/release/tty-app.exe
+      - run: target\release\tty-release.exe prepare target\release\tty-app.exe target\lux-release
+      # The licences ask to come along with the program.
+      - run: Copy-Item LICENSE, THIRD-PARTY.md target/lux-release
+      - run: scripts/installer.ps1 target/lux-release
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Lux-Setup-windows
+          path: target/lux-release/Lux-Setup.exe
+          if-no-files-found: error
+          retention-days: 7

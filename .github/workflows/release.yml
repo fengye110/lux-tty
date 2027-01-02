@@ -28,7 +28,7 @@ env:
   CARGO_TERM_COLOR: never
 
 jobs:
-  # Only what is on main, and passed its tests on Windows there. They take half an hour, so not again.
+  # Only a commit that is on main, and passed its check on Windows there. That takes a while, so not again.
   checked:
     if: github.ref == 'refs/heads/release'
     runs-on: ubuntu-24.04
@@ -49,7 +49,7 @@ jobs:
           passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/check.yml/runs?head_sha=$GITHUB_SHA&status=success" \
             --jq '[.workflow_runs[] | select(.event != "pull_request")] | length')
           if [ "$passed" = 0 ]; then
-            echo "Tests have not passed for $GITHUB_SHA. Wait for it, or start it by hand, and run this again"
+            echo "The check has not passed for $GITHUB_SHA. Wait for it, or start it by hand, and run this again"
             exit 1
           fi
 
