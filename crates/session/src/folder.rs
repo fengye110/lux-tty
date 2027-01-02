@@ -7,9 +7,16 @@ use std::path::PathBuf;
 /// and on Windows, and in tmux and the like: the shells in there are not below it.
 #[cfg(target_os = "linux")]
 pub fn folder_of(shell: u32) -> Option<PathBuf> {
-    let folder = |program: u32| std::fs::read_link(format!("/proc/{program}/cwd"));
     let stat = std::fs::read(format!("/proc/{shell}/stat")).ok()?;
-    let front = in_front(&String::from_utf8_lossy(&stat));
+    folder_from_stat(shell, &String::from_utf8_lossy(&stat))
+}
+
+/// The folder of the program in front in the terminal that `stat` of `shell` names, or of `shell`
+/// itself where there is none that can be read.
+#[cfg(target_os = "linux")]
+fn folder_from_stat(shell: u32, stat: &str) -> Option<PathBuf> {
+    let folder = |program: u32| std::fs::read_link(format!("/proc/{program}/cwd"));
+    let front = in_front(stat);
     let name = front.and_then(|front| std::fs::read(format!("/proc/{front}/comm")).ok());
     if name.is_some_and(|name| holds_shells(&name)) {
         return None;
@@ -228,7 +235,18 @@ mod tests {
         assert_eq!(in_front("7 (a) b (c)) S 1 7 7 34816 9 4194304 1"), Some(9));
         // Without a terminal.
         assert_eq!(in_front("7 (sh) S 1 7 7 0 -1 4194304 1"), None);
-        assert_eq!(folder_of(std::process::id()), std::env::current_dir().ok());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_shells_folder_is_used_without_a_program_in_front_or_with_its_own() {
+        let shell = std::process::id();
+        // A stat of the test process that says there is no terminal, whether or not there is one.
+        let no_terminal = format!("{shell} (sh) S 0 0 0 0 -1 0 0");
+        let itself = format!("{shell} (sh) S 0 0 0 0 {shell} 0 0");
+        let here = std::env::current_dir().ok();
+        assert_eq!(folder_from_stat(shell, &no_terminal), here);
+        assert_eq!(folder_from_stat(shell, &itself), here);
     }
 
     #[test]

@@ -54,8 +54,9 @@ const KINDS: [GUID; 2] = [
 const ASK_ABOUT_STRANGERS: i32 = 2;
 /// The numbers for this in Windows are "locally", "remotely" and "remotely in full screen".
 const KEYS_THERE_IN_FULL_SCREEN: i32 = 2;
-/// The bits that tell [`IMsRdpClientNonScriptable::SendKeys`] that a key is let go.
-const LET_GO: i32 = (3u32 << 30) as i32;
+/// The bit in a scan code that [`IMsRdpClientNonScriptable::SendKeys`] takes for the keys that
+/// keyboards send with E0 in front, such as Delete and the arrows. The rest is the Set 1 scan code.
+const EXTENDED: i32 = 0x100;
 
 /// What the control says, by number. Those that are not here it is asked for by name.
 pub mod events {
@@ -746,19 +747,10 @@ impl Control {
 
     /// Ctrl+Alt+Delete, as keys that go down and up again.
     pub fn delete(&self) -> Result<()> {
-        // As in the message for a key: its scan code from bit 16, and bit 24 for the keys that
-        // later keyboards added.
-        const KEYS: [i32; 3] = [0x1d << 16, 0x38 << 16, 0x53 << 16 | 1 << 24];
-        let [ctrl, alt, delete] = KEYS;
-        let keys = [
-            ctrl,
-            alt,
-            delete,
-            delete | LET_GO,
-            alt | LET_GO,
-            ctrl | LET_GO,
-        ];
-        let up = [false, false, false, true, true, true].map(VARIANT_BOOL::from);
+        let (keys, up) = delete_keys();
+        let up = up.map(VARIANT_BOOL::from);
+        // The keys go to the control that has the keyboard, which a menu or the like may have taken.
+        self.focus();
         let client: IMsRdpClientNonScriptable = self.client.cast()?;
         // SAFETY: both lists are as long as it is told.
         unsafe {
@@ -772,6 +764,8 @@ impl Control {
     pub fn alt_tab(&self, backward: bool) -> Result<()> {
         let (keys, up, count) = alt_tab_keys(backward);
         let up = up.map(VARIANT_BOOL::from);
+        // The keys go to the control that has the keyboard, which something else may have taken.
+        self.focus();
         let client: IMsRdpClientNonScriptable = self.client.cast()?;
         // SAFETY: both lists are as long as it is told.
         unsafe {
@@ -801,20 +795,31 @@ impl Control {
     }
 }
 
+/// The scan codes of Ctrl+Alt+Delete, with whether each is let go.
+fn delete_keys() -> ([i32; 6], [bool; 6]) {
+    const CTRL: i32 = 0x1d;
+    const ALT: i32 = 0x38;
+    const DELETE: i32 = 0x53 | EXTENDED;
+    (
+        [CTRL, ALT, DELETE, DELETE, ALT, CTRL],
+        [false, false, false, true, true, true],
+    )
+}
+
 /// The scan codes of Alt(+Shift)+Tab, with whether each is let go and how many of the six slots are
 /// used. The order is Alt down, optional Shift down, Tab down and up, optional Shift up, Alt up.
 fn alt_tab_keys(backward: bool) -> ([i32; 6], [bool; 6], usize) {
-    const ALT: i32 = 0x38 << 16;
-    const SHIFT: i32 = 0x2a << 16;
-    const TAB: i32 = 0x0f << 16;
+    const ALT: i32 = 0x38;
+    const SHIFT: i32 = 0x2a;
+    const TAB: i32 = 0x0f;
     match backward {
         true => (
-            [ALT, SHIFT, TAB, TAB | LET_GO, SHIFT | LET_GO, ALT | LET_GO],
+            [ALT, SHIFT, TAB, TAB, SHIFT, ALT],
             [false, false, false, true, true, true],
             6,
         ),
         false => (
-            [ALT, TAB, TAB | LET_GO, ALT | LET_GO, 0, 0],
+            [ALT, TAB, TAB, ALT, 0, 0],
             [false, false, true, true, false, false],
             4,
         ),
@@ -991,15 +996,24 @@ mod tests {
                 up.iter().take(count).filter(|released| **released).count(),
                 count / 2
             );
-            for (key, released) in keys.iter().zip(up).take(count) {
-                assert_eq!((key & LET_GO) == LET_GO, released);
-            }
-            let scans: Vec<i32> = keys[..count].iter().map(|key| (key >> 16) & 0xff).collect();
-            let expected: &[i32] = match backward {
+            let expected_keys: &[i32] = match backward {
                 true => &[0x38, 0x2a, 0x0f, 0x0f, 0x2a, 0x38],
                 false => &[0x38, 0x0f, 0x0f, 0x38],
             };
-            assert_eq!(scans, expected);
+            let expected_up: &[bool] = match backward {
+                true => &[false, false, false, true, true, true],
+                false => &[false, false, true, true],
+            };
+            assert_eq!(&keys[..count], expected_keys);
+            assert_eq!(&up[..count], expected_up);
         }
+    }
+
+    #[test]
+    fn delete_presses_and_releases_ctrl_alt_delete() {
+        let (keys, up) = delete_keys();
+        // Set 1 scan codes, with the extended flag on Delete.
+        assert_eq!(keys, [0x1d, 0x38, 0x153, 0x153, 0x38, 0x1d]);
+        assert_eq!(up, [false, false, false, true, true, true]);
     }
 }
