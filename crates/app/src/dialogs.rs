@@ -93,6 +93,7 @@ impl Dialog {
 impl Window {
     pub fn show(&mut self, dialog: Dialog, tx: &mut Tx) {
         self.dialog = Some(dialog);
+        self.note_capture_change();
         self.focus_dialog(tx);
         match &self.dialog {
             Some(Dialog::Host(form)) if form.host.protocol == tty_core::Protocol::Serial => {
@@ -136,6 +137,7 @@ impl Window {
 
     pub fn close_dialog(&mut self, tx: &mut Tx) {
         self.dialog = None;
+        self.note_capture_change();
         if self.take_dialog_back(None, tx) {
             return;
         }

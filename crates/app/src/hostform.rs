@@ -185,6 +185,7 @@ impl HostForm {
             host.look_at_start = false;
             host.own_window = false;
             host.own_clipboard = false;
+            host.capture_alt_tab = false;
             host.scaled = false;
             host.never_save = false;
             host.start.clear();
@@ -328,6 +329,8 @@ impl Window {
         }
         self.close_dialog(tx);
         self.show_in_list(host.id, tx);
+        self.adopt_capture_settings();
+        self.sync_capture();
         if !serial {
             self.settle_sign_in(&host, sign);
         }
@@ -654,6 +657,15 @@ fn switches(l: &Look, form: &HostForm, mut body: El) -> El {
         }
         let about = "";
         body = body.child(setting(l, t("Open in separate window"), about, own));
+    }
+    if crate::alt_tab::is_supported() && is(&Protocol::Vnc) {
+        const WORDS: &str = later("Send Alt+Tab to the remote desktop");
+        let toggle = |host: &mut Host| host.capture_alt_tab = !host.capture_alt_tab;
+        body = body.child(plain(l, t(WORDS), form.host.capture_alt_tab, toggle));
+        #[cfg(target_os = "linux")]
+        {
+            body = body.child(paragraph(l, t("On Linux, capture can also inhibit other system shortcuts while this desktop has focus.")));
+        }
     }
     body
 }

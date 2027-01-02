@@ -724,6 +724,7 @@ impl Window {
                 self.questions.push_back(question);
             }
         }
+        self.note_capture_change();
         if !was_open {
             self.check_hosts();
         }
@@ -1058,6 +1059,7 @@ impl Window {
             .map(|q| q.pane)
             .collect();
         self.questions.retain(|q| !panes.contains(&q.pane));
+        self.note_capture_change();
         for pane in panes {
             self.start(pane, tx);
         }
@@ -1489,6 +1491,7 @@ pub fn ask_unlock(
     };
     let without: Act = |s, tx| {
         if let Some(question) = s.questions.pop_front() {
+            s.note_capture_change();
             s.hand_over(question.ask);
         }
         s.next_question(tx);
